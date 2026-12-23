@@ -1,8 +1,28 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://www.portedescieux.ovh';
+const LOGIN_URL = '/api/report/login';
+
+export const TOKEN_KEY = 'pdc_report_token';
+export const USER_KEY = 'pdc_report_user';
+export const SESSION_EXPIRED_EVENT = 'pdc-session-expired';
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('pdc_report_token');
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function clearSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+// Le jeton est de la forme base64(json).signature, avec exp en secondes.
+export function isTokenExpired(token: string): boolean {
+  try {
+    const { exp } = JSON.parse(atob(token.split('.')[0]));
+    return typeof exp !== 'number' || exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
 }
 
 function authHeaders(): Record<string, string> {
@@ -17,6 +37,7 @@ function authHeaders(): Record<string, string> {
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const sentToken = getToken();
   const res = await fetch(`${API_BASE}${url}`, {
     ...options,
     headers: {
@@ -27,6 +48,15 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
+    // Pour le login, 401 veut dire « identifiants invalides ».
+    if (res.status === 401 && url !== LOGIN_URL) {
+      // Ne pas effacer un jeton renouvele entre-temps dans un autre onglet.
+      if (getToken() === sentToken) {
+        clearSession();
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+      }
+      throw new Error('Ta session a expiré. Reconnecte-toi, puis réessaie.');
+    }
     throw new Error(errorData.message || `Erreur ${res.status}`);
   }
 
@@ -36,7 +66,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 // Auth
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function login(email: string, password: string): Promise<any> {
-  return request<Record<string, unknown>>('/api/report/login', {
+  return request<Record<string, unknown>>(LOGIN_URL, {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });

@@ -1,7 +1,14 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { login as apiLogin } from './api';
+import {
+  login as apiLogin,
+  clearSession,
+  isTokenExpired,
+  SESSION_EXPIRED_EVENT,
+  TOKEN_KEY,
+  USER_KEY,
+} from './api';
 
 export interface User {
   id: number;
@@ -18,6 +25,7 @@ interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   loading: boolean;
+  sessionExpired: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -26,6 +34,7 @@ const AuthContext = createContext<AuthContextType>({
   user: null,
   isAuthenticated: false,
   loading: true,
+  sessionExpired: false,
   login: async () => {},
   logout: () => {},
 });
@@ -33,19 +42,38 @@ const AuthContext = createContext<AuthContextType>({
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   useEffect(() => {
-    const storedUser = localStorage.getItem('pdc_report_user');
-    const storedToken = localStorage.getItem('pdc_report_token');
-    if (storedUser && storedToken) {
+    const storedUser = localStorage.getItem(USER_KEY);
+    const storedToken = localStorage.getItem(TOKEN_KEY);
+    if (storedToken && isTokenExpired(storedToken)) {
+      clearSession();
+      setSessionExpired(true);
+    } else if (storedUser && storedToken) {
       try {
         setUser(JSON.parse(storedUser));
       } catch {
-        localStorage.removeItem('pdc_report_user');
-        localStorage.removeItem('pdc_report_token');
+        clearSession();
       }
     }
     setLoading(false);
+  }, []);
+
+  // Session refusee en cours d'utilisation : on garde l'utilisateur en memoire
+  // pour ne pas quitter la page et perdre un texte non enregistre. AppShell
+  // affiche un bandeau, retire des qu'un autre onglet s'est reconnecte.
+  useEffect(() => {
+    const onExpired = () => setSessionExpired(true);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_KEY && e.newValue) setSessionExpired(false);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -59,14 +87,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? Object.keys(response.admin_rights).filter((k) => response.admin_rights[k])
         : [],
     };
-    localStorage.setItem('pdc_report_token', response.token);
-    localStorage.setItem('pdc_report_user', JSON.stringify(userData));
+    localStorage.setItem(TOKEN_KEY, response.token);
+    localStorage.setItem(USER_KEY, JSON.stringify(userData));
+    setSessionExpired(false);
     setUser(userData);
   }, []);
 
   const logout = useCallback(() => {
-    localStorage.removeItem('pdc_report_token');
-    localStorage.removeItem('pdc_report_user');
+    clearSession();
+    setSessionExpired(false);
     setUser(null);
   }, []);
 
@@ -75,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isAuthenticated: !!user,
       loading,
+      sessionExpired,
       login,
       logout,
     }}>
