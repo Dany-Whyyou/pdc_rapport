@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { getReport } from '@/lib/api';
+import { getReport, downloadReportExport } from '@/lib/api';
 
 interface ExportButtonsProps {
   reportId: number;
@@ -99,6 +99,66 @@ export default function ExportButtons({ reportId }: ExportButtonsProps) {
       </button>
       <button
         onClick={handleDownloadWord}
+        disabled={!!exporting}
+        className="inline-flex items-center gap-2 px-3 py-2 bg-pdc-cream-dark text-pdc-primary-dark text-sm font-medium rounded-lg hover:bg-pdc-cream-dark transition-colors disabled:opacity-50"
+      >
+        {exporting === 'word' ? (
+          <div className="w-4 h-4 border-2 border-pdc-primary/50 border-t-pdc-primary rounded-full animate-spin" />
+        ) : (
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        )}
+        Word
+      </button>
+    </div>
+  );
+}
+
+// Exports construits par le serveur (rapport du MDL : couverture, table des matieres, une page par partie).
+// Meme apparence que les boutons PDF / Word ci-dessus ; le fichier porte le titre du rapport.
+export function ServerExportButtons({
+  reportId,
+  titre,
+  onError,
+}: {
+  reportId: number;
+  titre: string;
+  onError?: (message: string) => void;
+}) {
+  const [exporting, setExporting] = useState<'pdf' | 'word' | null>(null);
+
+  const handleDownload = async (format: 'pdf' | 'word') => {
+    setExporting(format);
+    try {
+      await downloadReportExport(reportId, format, titre);
+    } catch (err) {
+      console.error(`Erreur export ${format}:`, err);
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
+      onError?.(`Export ${format === 'pdf' ? 'PDF' : 'Word'} impossible : ${message}`);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        onClick={() => handleDownload('pdf')}
+        disabled={!!exporting}
+        className="inline-flex items-center gap-2 px-3 py-2 bg-red-50 text-red-700 text-sm font-medium rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
+      >
+        {exporting === 'pdf' ? (
+          <div className="w-4 h-4 border-2 border-red-300 border-t-red-700 rounded-full animate-spin" />
+        ) : (
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        )}
+        PDF
+      </button>
+      <button
+        onClick={() => handleDownload('word')}
         disabled={!!exporting}
         className="inline-flex items-center gap-2 px-3 py-2 bg-pdc-cream-dark text-pdc-primary-dark text-sm font-medium rounded-lg hover:bg-pdc-cream-dark transition-colors disabled:opacity-50"
       >

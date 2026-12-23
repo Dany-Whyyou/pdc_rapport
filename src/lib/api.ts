@@ -36,7 +36,8 @@ function authHeaders(): Record<string, string> {
   return headers;
 }
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+// Appel authentifie ; leve une erreur lisible si le serveur refuse.
+async function fetchApi(url: string, options: RequestInit = {}): Promise<Response> {
   const sentToken = getToken();
   const res = await fetch(`${API_BASE}${url}`, {
     ...options,
@@ -60,6 +61,11 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     throw new Error(errorData.message || `Erreur ${res.status}`);
   }
 
+  return res;
+}
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetchApi(url, options);
   return res.json();
 }
 
@@ -91,6 +97,7 @@ export async function getReports(params?: { year?: number; status?: string }) {
       titre: string;
       annee: number;
       trimestre: number;
+      semestre?: number | null;
       statut: string;
       created_at: string;
       type_slug?: string;
@@ -103,6 +110,21 @@ export async function getReports(params?: { year?: number; status?: string }) {
   }>(`/api/report/reports${qs ? '?' + qs : ''}`);
 }
 
+// Rapport a parties (rapport du MDL) : la structure vient du type de rapport.
+// Couverture = champs courts en texte brut, parties = HTML de l'editeur.
+export type PartsCoverField = { cle: string; libelle: string; defaut?: string };
+export type PartsSection = { cle: string; titre: string; onglet?: string };
+export type PartsStructure = {
+  mode: 'parties';
+  couverture: PartsCoverField[];
+  parties: PartsSection[];
+};
+export type PartInfo = {
+  editor_name: string | null;
+  editor_surname: string | null;
+  edited_at: string | null;
+};
+
 export async function getReport(id: number) {
   return request<{
     success: boolean;
@@ -111,7 +133,13 @@ export async function getReport(id: number) {
       titre: string;
       annee: number;
       trimestre: number;
+      semestre?: number | null;
       statut: string;
+      type_slug?: string;
+      created_by?: number | null;
+      type_structure?: PartsStructure | Record<string, unknown> | null;
+      parties?: Record<string, string>;            // cle absente = vide
+      parties_info?: Record<string, PartInfo>;
       sections: Array<{
         id: number;
         sous_section_id: number;
@@ -146,9 +174,11 @@ export async function createReport(data: {
   titre: string;
   annee: number;
   trimestre: number;
+  semestre?: number;          // 1-2, ou 0 (rapport du MDL)
   type?: string;
   date_rapport?: string;      // 'YYYY-MM-DD', pour rapport libre / activite
   sous_section_id?: number;   // requis pour rapport-activite
+  couverture?: Record<string, string>; // rapport du MDL : section, responsable, secretaire, tresorerie
 }) {
   return request<{ success: boolean; id: number; message: string }>('/api/report/reports/create', {
     method: 'POST',
@@ -171,6 +201,26 @@ export async function saveReportContent(reportId: number, contenuLibre: string) 
       body: JSON.stringify({ report_id: reportId, contenu_libre: contenuLibre }),
     }
   );
+}
+
+// Rapport a parties : n'envoyer que les cles modifiees (une partie, ou les champs de la couverture).
+export async function saveReportParts(reportId: number, parties: Record<string, string>) {
+  return request<{ success: boolean; message: string; statut: string }>(
+    '/api/report/reports/save-parts',
+    {
+      method: 'POST',
+      body: JSON.stringify({ report_id: reportId, parties }),
+    }
+  );
+}
+
+// Export construit par le serveur (rapport du MDL) : telecharge le fichier, nomme d'apres le titre.
+export async function downloadReportExport(reportId: number, format: 'pdf' | 'word', titre: string) {
+  const res = await fetchApi(`/api/report/reports/${reportId}/${format}`);
+  const blob = await res.blob();
+  const base = titre.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'rapport';
+  const { saveAs } = await import('file-saver');
+  saveAs(blob, `${base}.${format === 'pdf' ? 'pdf' : 'docx'}`);
 }
 
 // Report sections management

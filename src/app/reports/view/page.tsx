@@ -14,12 +14,16 @@ import {
   deletePlanEntry,
   validateReport,
   saveReportContent,
+  type PartInfo,
+  type PartsStructure,
 } from '@/lib/api';
 import BilanTable, { type BilanEntry } from '@/components/BilanTable';
 import PlanActionTable, { type PlanEntry } from '@/components/PlanActionTable';
-import ExportButtons from '@/components/ExportButtons';
+import ExportButtons, { ServerExportButtons } from '@/components/ExportButtons';
 import FreeReportEditor from '@/components/FreeReportEditor';
+import MdlReportEditor from '@/components/MdlReportEditor';
 import { exportFreeReportPdf, exportFreeReportWord } from '@/lib/exportFreeReport';
+import { MDL_TYPE_LABEL, MDL_TYPE_SLUG, mdlPeriodLabel, readPartsStructure } from '@/lib/mdl';
 
 interface SousSection {
   id: number;
@@ -60,6 +64,11 @@ interface ReportData {
   date_rapport: string | null;
   sous_section_nom: string | null;
   sous_section_couleur: string | null;
+  // Rapport du MDL (rapport a parties)
+  semestre: number;
+  parts_structure: PartsStructure | null;
+  parties: Record<string, string>;
+  parties_info: Record<string, PartInfo>;
 }
 
 function ReportDetailContent() {
@@ -83,6 +92,8 @@ function ReportDetailContent() {
   const [allSousSections, setAllSousSections] = useState<any[]>([]);
   const [confirmRemoveSection, setConfirmRemoveSection] = useState<number | null>(null);
   const [confirmValidate, setConfirmValidate] = useState(false);
+  // Rapport du MDL : texte non enregistre dans la couverture ou une partie
+  const [mdlUnsaved, setMdlUnsaved] = useState(false);
 
   useEffect(() => {
     if (!loading && !isAuthenticated) {
@@ -120,6 +131,10 @@ function ReportDetailContent() {
         date_rapport: (rAny.date_rapport as string) ?? null,
         sous_section_nom: (rAny.sous_section_nom as string) ?? null,
         sous_section_couleur: (rAny.sous_section_couleur as string) ?? null,
+        semestre: Number(rAny.semestre) || 0,
+        parts_structure: readPartsStructure(rAny.type_structure),
+        parties: (rAny.parties as Record<string, string>) || {},
+        parties_info: (rAny.parties_info as Record<string, PartInfo>) || {},
       };
       setReport(reportData);
       const bEdits: Record<number, BilanEntry[]> = {};
@@ -170,6 +185,11 @@ function ReportDetailContent() {
   }
 
   const currentSS = report.sous_sections[activeTab];
+  const isMdl = report.type_slug === MDL_TYPE_SLUG;
+  // Rapports libres, d'activite et du MDL : createur du rapport ou admin, tant qu'il n'est pas verrouille.
+  const canEditContent =
+    (user.is_admin || (report.created_by !== null && report.created_by === user.id)) &&
+    report.statut !== 'valide' && report.statut !== 'cloture';
   const isEditable = currentSS ? (currentSS.can_edit && report.statut !== 'valide' && report.statut !== 'cloture') || user.is_admin : false;
 
   const handleSaveBilan = async () => {
@@ -316,7 +336,13 @@ function ReportDetailContent() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-3 mb-2">
-              <button onClick={() => router.push('/reports')} className="text-gray-400 hover:text-gray-600">
+              <button
+                onClick={() => {
+                  if (mdlUnsaved && !window.confirm('Des modifications ne sont pas enregistrées. Quitter quand même ?')) return;
+                  router.push('/reports');
+                }}
+                className="text-gray-400 hover:text-gray-600"
+              >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                 </svg>
@@ -327,7 +353,9 @@ function ReportDetailContent() {
               </span>
             </div>
             <p className="text-sm text-gray-500 flex flex-wrap items-center gap-2">
-              {report.date_rapport
+              {isMdl
+                ? <>{MDL_TYPE_LABEL} - {mdlPeriodLabel(report)}</>
+                : report.date_rapport
                 ? <>Date : {new Date(report.date_rapport).toLocaleDateString('fr-FR')}</>
                 : <>Année {report.annee}{report.trimestre > 0 && ` - Trimestre ${report.trimestre}`}</>
               }
@@ -351,12 +379,25 @@ function ReportDetailContent() {
           <div className="flex items-center gap-3">
             {/* Export bilan/plan : uniquement pour les rapports bilan.
                 Les rapports libres/activite exportent depuis l'editeur (boutons dans FreeReportEditor). */}
-            {report.type_slug !== 'rapport-libre' && report.type_slug !== 'rapport-activite' && (
+            {isMdl ? (
+              // Rapport du MDL : PDF et Word construits par le serveur (couverture, table des matieres).
+              <ServerExportButtons
+                reportId={report.id}
+                titre={report.titre}
+                onError={(message) => {
+                  setSaveMessage(message);
+                  setTimeout(() => setSaveMessage(''), 5000);
+                }}
+              />
+            ) : report.type_slug !== 'rapport-libre' && report.type_slug !== 'rapport-activite' && (
               <ExportButtons reportId={report.id} />
             )}
             {user.is_admin && report.statut !== 'valide' && report.statut !== 'cloture' && (
               confirmValidate ? (
                 <div className="flex items-center gap-2">
+                  {isMdl && mdlUnsaved && (
+                    <span className="text-xs text-amber-700">Des modifications ne sont pas enregistrées.</span>
+                  )}
                   <button onClick={handleValidate} className="px-3 py-2 bg-green-600 text-white text-xs font-semibold rounded-lg hover:bg-green-700">Confirmer</button>
                   <button onClick={() => setConfirmValidate(false)} className="px-3 py-2 bg-gray-200 text-gray-700 text-xs rounded-lg hover:bg-gray-300">Annuler</button>
                 </div>
@@ -385,14 +426,31 @@ function ReportDetailContent() {
         </div>
       )}
 
-      {/* Rapport libre ou d'activite : editeur WYSIWYG global */}
-      {(report.type_slug === 'rapport-libre' || report.type_slug === 'rapport-activite') ? (
+      {/* Rapport du MDL : couverture puis parties, chacune avec son editeur */}
+      {isMdl ? (
+        report.parts_structure ? (
+          <MdlReportEditor
+            key={report.id}
+            reportId={report.id}
+            structure={report.parts_structure}
+            initialParties={report.parties}
+            initialPartiesInfo={report.parties_info}
+            canEdit={canEditContent}
+            currentUser={{ name: user.name, surname: user.surname }}
+            onStatutChange={(statut) =>
+              setReport((prev) => (prev && prev.statut !== statut ? { ...prev, statut } : prev))
+            }
+            onUnsavedChange={setMdlUnsaved}
+          />
+        ) : (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center">
+            <p className="text-gray-500">Le serveur n&apos;a pas envoyé la structure de ce rapport.</p>
+          </div>
+        )
+      ) : (report.type_slug === 'rapport-libre' || report.type_slug === 'rapport-activite') ? (
         <FreeReportEditor
           initialContent={report.contenu_libre}
-          canEdit={
-            (user.is_admin || (report.created_by !== null && report.created_by === user.id)) &&
-            report.statut !== 'valide' && report.statut !== 'cloture'
-          }
+          canEdit={canEditContent}
           onSave={async (html) => {
             const result = await saveReportContent(report.id, html);
             // Le statut peut passer de brouillon a en_cours cote backend

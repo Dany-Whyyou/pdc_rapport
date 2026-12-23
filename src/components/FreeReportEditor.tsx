@@ -5,13 +5,16 @@ import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Link from '@tiptap/extension-link';
 import TextAlign from '@tiptap/extension-text-align';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface FreeReportEditorProps {
   initialContent: string;
   onSave: (html: string) => Promise<void>;
-  onExportPdf: (html: string) => void;
-  onExportWord: (html: string) => void;
+  // Sans callback, le bouton d'export correspondant n'est pas affiche (parties du rapport du MDL).
+  onExportPdf?: (html: string) => void;
+  onExportWord?: (html: string) => void;
+  // Si fourni : suivi des modifications non enregistrees (texte different du dernier enregistrement).
+  onDirtyChange?: (dirty: boolean) => void;
   canEdit: boolean;
   readOnly?: boolean;
 }
@@ -216,12 +219,18 @@ export default function FreeReportEditor({
   onSave,
   onExportPdf,
   onExportWord,
+  onDirtyChange,
   canEdit,
   readOnly = false,
 }: FreeReportEditorProps) {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const tracksChanges = onDirtyChange !== undefined;
+  // HTML du dernier etat enregistre (ou du chargement), pour savoir s'il reste des modifications.
+  const savedHtmlRef = useRef<string | null>(null);
+  const onDirtyChangeRef = useRef(onDirtyChange);
 
   const editable = canEdit && !readOnly;
 
@@ -243,6 +252,24 @@ export default function FreeReportEditor({
     if (editor) editor.setEditable(editable);
   }, [editor, editable]);
 
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!editor || !tracksChanges) return;
+    if (savedHtmlRef.current === null) savedHtmlRef.current = editor.getHTML();
+    const check = () => {
+      const changed = editor.getHTML() !== savedHtmlRef.current;
+      setDirty(changed);
+      onDirtyChangeRef.current?.(changed);
+    };
+    editor.on('update', check);
+    return () => {
+      editor.off('update', check);
+    };
+  }, [editor, tracksChanges]);
+
   if (!editor) {
     return <div className="p-8 text-center text-gray-500">Chargement de l&apos;editeur...</div>;
   }
@@ -251,8 +278,16 @@ export default function FreeReportEditor({
     setError('');
     setSaving(true);
     try {
-      await onSave(editor.getHTML());
+      const html = editor.getHTML();
+      await onSave(html);
       setSavedAt(new Date());
+      if (tracksChanges) {
+        savedHtmlRef.current = html;
+        // Le texte a pu changer pendant l'enregistrement.
+        const changed = editor.getHTML() !== html;
+        setDirty(changed);
+        onDirtyChangeRef.current?.(changed);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement');
     } finally {
@@ -272,6 +307,16 @@ export default function FreeReportEditor({
         <div className="text-xs text-gray-500">
           {error ? (
             <span className="text-red-600">{error}</span>
+          ) : tracksChanges ? (
+            dirty ? (
+              <span className="text-amber-700">Modifications non enregistrées</span>
+            ) : savedAt ? (
+              <>Enregistré à {savedAt.toLocaleTimeString('fr-FR')}</>
+            ) : editable ? (
+              'Aucune modification'
+            ) : (
+              'Lecture seule'
+            )
           ) : savedAt ? (
             <>Enregistre a {savedAt.toLocaleTimeString('fr-FR')}</>
           ) : editable ? (
@@ -282,20 +327,24 @@ export default function FreeReportEditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onExportWord(editor.getHTML())}
-            className="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-white transition-colors"
-          >
-            Export Word
-          </button>
-          <button
-            type="button"
-            onClick={() => onExportPdf(editor.getHTML())}
-            className="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-white transition-colors"
-          >
-            Export PDF
-          </button>
+          {onExportWord && (
+            <button
+              type="button"
+              onClick={() => onExportWord(editor.getHTML())}
+              className="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-white transition-colors"
+            >
+              Export Word
+            </button>
+          )}
+          {onExportPdf && (
+            <button
+              type="button"
+              onClick={() => onExportPdf(editor.getHTML())}
+              className="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-white transition-colors"
+            >
+              Export PDF
+            </button>
+          )}
           {editable && (
             <button
               type="button"

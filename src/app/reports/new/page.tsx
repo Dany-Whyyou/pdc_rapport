@@ -4,9 +4,11 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import { createReport, getSousSections } from '@/lib/api';
+import { MDL_COVER_FIELDS, MDL_COVER_MAX_LENGTH, mdlDefaultTitle } from '@/lib/mdl';
 
-type ReportFamily = 'bilan' | 'libre' | 'activite';
+type ReportFamily = 'bilan' | 'libre' | 'activite' | 'mdl';
 type BilanKind = 'trimestriel' | 'semestriel' | 'annuel';
+type MdlPeriod = 'trimestre' | 'semestre' | 'annee';
 
 interface SousSection {
   id: number;
@@ -31,6 +33,11 @@ export default function NewReportPage() {
   const [titre, setTitre] = useState('');
   const [annee, setAnnee] = useState(new Date().getFullYear());
   const [trimestre, setTrimestre] = useState(1);
+  const [semestre, setSemestre] = useState(1);
+  const [mdlPeriod, setMdlPeriod] = useState<MdlPeriod>('trimestre');
+  const [couverture, setCouverture] = useState<Record<string, string>>(() =>
+    Object.fromEntries(MDL_COVER_FIELDS.map((f) => [f.cle, f.defaut ?? '']))
+  );
   const [dateRapport, setDateRapport] = useState(todayIso());
   const [sousSectionId, setSousSectionId] = useState<number | null>(null);
   const [sousSections, setSousSections] = useState<SousSection[]>([]);
@@ -79,8 +86,14 @@ export default function NewReportPage() {
       const ss = sousSections.find((s) => s.id === sousSectionId);
       const ssLabel = ss ? ` ${ss.nom}` : '';
       setTitre(`Rapport d'activite${ssLabel} - ${formatDateFr(dateRapport)}`);
+    } else if (family === 'mdl') {
+      setTitre(mdlDefaultTitle({
+        annee,
+        trimestre: mdlPeriod === 'trimestre' ? trimestre : 0,
+        semestre: mdlPeriod === 'semestre' ? semestre : 0,
+      }));
     }
-  }, [family, annee, trimestre, bilanKind, dateRapport, sousSectionId, sousSections]);
+  }, [family, annee, trimestre, semestre, mdlPeriod, bilanKind, dateRapport, sousSectionId, sousSections]);
 
   if (loading || !user) return null;
 
@@ -94,9 +107,12 @@ export default function NewReportPage() {
     setError('');
     setSubmitting(true);
 
-    const apiType = family === 'libre' ? 'libre' : family === 'activite' ? 'activite' : bilanKind;
-    const payloadTrimestre = family === 'bilan' && bilanKind === 'trimestriel' ? trimestre : 0;
-    const payloadAnnee = family === 'bilan' ? annee : new Date(dateRapport).getFullYear();
+    const isMdl = family === 'mdl';
+    const apiType = isMdl ? 'mdl' : family === 'libre' ? 'libre' : family === 'activite' ? 'activite' : bilanKind;
+    const payloadTrimestre = isMdl
+      ? (mdlPeriod === 'trimestre' ? trimestre : 0)
+      : family === 'bilan' && bilanKind === 'trimestriel' ? trimestre : 0;
+    const payloadAnnee = family === 'bilan' || isMdl ? annee : new Date(dateRapport).getFullYear();
 
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -105,8 +121,11 @@ export default function NewReportPage() {
         annee: payloadAnnee,
         trimestre: payloadTrimestre,
         type: apiType,
-        date_rapport: family === 'bilan' ? undefined : dateRapport,
+        date_rapport: family === 'bilan' || isMdl ? undefined : dateRapport,
         sous_section_id: family === 'activite' ? sousSectionId! : undefined,
+        // Rapport du MDL : trimestre, semestre ou annee entiere (0 pour ce qui ne sert pas) + couverture
+        semestre: isMdl ? (mdlPeriod === 'semestre' ? semestre : 0) : undefined,
+        couverture: isMdl ? couverture : undefined,
       });
       const newId = result.id || result.report_id;
       if (newId) {
@@ -138,7 +157,7 @@ export default function NewReportPage() {
       </div>
 
       {/* Etape 1 : choix du type */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <button
           type="button"
           onClick={() => setFamily('bilan')}
@@ -204,6 +223,28 @@ export default function NewReportPage() {
             Contenu libre attache a une sous-section (Communication, Finance...).
           </p>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setFamily('mdl')}
+          className={`text-left p-4 border-2 rounded-xl transition-all ${
+            family === 'mdl'
+              ? 'border-pdc-primary bg-pdc-primary/5 shadow-sm'
+              : 'border-gray-200 hover:border-gray-300 bg-white'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 mb-2">
+            <div className="w-9 h-9 rounded-lg bg-teal-100 flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-teal-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+              </svg>
+            </div>
+            <h3 className="font-semibold text-sm text-gray-900 leading-tight">Rapport du MDL</h3>
+          </div>
+          <p className="text-xs text-gray-600 leading-snug">
+            Rapport des activités de la section pour le Ministère de Louange AD Béthel.
+          </p>
+        </button>
       </div>
 
       {/* Etape 2 : formulaire (visible apres choix du type) */}
@@ -254,8 +295,63 @@ export default function NewReportPage() {
               </div>
             )}
 
-            {/* Bilan : annee + trimestre eventuel — Libre/activite : date precise */}
-            {family === 'bilan' ? (
+            {/* Bilan : annee + trimestre eventuel — MDL : trimestre, semestre ou annee — Libre/activite : date precise */}
+            {family === 'mdl' ? (
+              <div className={`grid grid-cols-1 gap-4 ${mdlPeriod === 'annee' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Période</label>
+                  <select
+                    value={mdlPeriod}
+                    onChange={(e) => setMdlPeriod(e.target.value as MdlPeriod)}
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-pdc-primary focus:border-pdc-primary outline-none"
+                  >
+                    <option value="trimestre">Trimestre</option>
+                    <option value="semestre">Semestre</option>
+                    <option value="annee">Année</option>
+                  </select>
+                </div>
+                {mdlPeriod === 'trimestre' && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1.5">Trimestre</label>
+                    <select
+                      value={trimestre}
+                      onChange={(e) => setTrimestre(parseInt(e.target.value))}
+                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-pdc-primary focus:border-pdc-primary outline-none"
+                    >
+                      <option value={1}>T1 (Janvier - Mars)</option>
+                      <option value={2}>T2 (Avril - Juin)</option>
+                      <option value={3}>T3 (Juillet - Septembre)</option>
+                      <option value={4}>T4 (Octobre - Décembre)</option>
+                    </select>
+                  </div>
+                )}
+                {mdlPeriod === 'semestre' && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1.5">Semestre</label>
+                    <select
+                      value={semestre}
+                      onChange={(e) => setSemestre(parseInt(e.target.value))}
+                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-pdc-primary focus:border-pdc-primary outline-none"
+                    >
+                      <option value={1}>S1 (Janvier - Juin)</option>
+                      <option value={2}>S2 (Juillet - Décembre)</option>
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Année</label>
+                  <select
+                    value={annee}
+                    onChange={(e) => setAnnee(parseInt(e.target.value))}
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-pdc-primary focus:border-pdc-primary outline-none"
+                  >
+                    {years.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : family === 'bilan' ? (
               <div className={bilanKind === 'trimestriel' ? 'grid grid-cols-2 gap-4' : ''}>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1.5">Annee</label>
@@ -313,6 +409,30 @@ export default function NewReportPage() {
                 placeholder="Titre du rapport"
               />
             </div>
+
+            {family === 'mdl' && (
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">Page de couverture</h3>
+                <p className="text-xs text-gray-500 mb-3">Modifiable ensuite dans le rapport.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {MDL_COVER_FIELDS.map((f) => (
+                    <div key={f.cle}>
+                      <label htmlFor={`new-mdl-${f.cle}`} className="block text-sm font-medium text-gray-700 mb-1.5">
+                        {f.libelle}
+                      </label>
+                      <input
+                        id={`new-mdl-${f.cle}`}
+                        type="text"
+                        value={couverture[f.cle] ?? ''}
+                        onChange={(e) => setCouverture((prev) => ({ ...prev, [f.cle]: e.target.value }))}
+                        maxLength={MDL_COVER_MAX_LENGTH}
+                        className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-pdc-primary focus:border-pdc-primary outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-3 pt-2">
               <button

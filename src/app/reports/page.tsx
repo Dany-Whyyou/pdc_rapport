@@ -5,12 +5,14 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
 import { getReports, deleteReport } from '@/lib/api';
+import { MDL_TYPE_LABEL, MDL_TYPE_SLUG, mdlShortPeriodLabel } from '@/lib/mdl';
 
 interface Report {
   id: number;
   titre: string;
   annee: number;
   trimestre: number;
+  semestre?: number | null;
   statut: string;
   created_at: string;
   updated_at?: string;
@@ -80,7 +82,9 @@ export default function ReportsPage() {
   const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
 
   const handleDelete = async (report: Report) => {
-    const label = `${report.titre} (${report.annee} - T${report.trimestre})`;
+    const label = report.type_slug === MDL_TYPE_SLUG
+      ? `${report.titre} (${mdlShortPeriodLabel(report)})`
+      : `${report.titre} (${report.annee} - T${report.trimestre})`;
     const confirmed = window.confirm(
       `Supprimer definitivement le rapport :\n\n${label}\n\n` +
       `Toutes les sections, bilans et plans d'action associes seront perdus. ` +
@@ -193,12 +197,18 @@ export default function ReportsPage() {
                     </Link>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-600">
-                    {report.date_rapport
+                    {report.type_slug === MDL_TYPE_SLUG
+                      ? mdlShortPeriodLabel(report)
+                      : report.date_rapport
                       ? new Date(report.date_rapport).toLocaleDateString('fr-FR')
                       : report.annee}
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-600">
-                    {report.type_slug === 'rapport-activite' && report.sous_section_nom ? (
+                    {report.type_slug === MDL_TYPE_SLUG ? (
+                      <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-teal-50 text-teal-700">
+                        {MDL_TYPE_LABEL}
+                      </span>
+                    ) : report.type_slug === 'rapport-activite' && report.sous_section_nom ? (
                       <span
                         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium"
                         style={{
@@ -227,6 +237,9 @@ export default function ReportsPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-gray-900">
                           {report.sections_remplies ?? 0}/{report.sections_total}
+                          {report.type_slug === MDL_TYPE_SLUG && (
+                            <span className="text-xs font-normal text-gray-500"> parties</span>
+                          )}
                         </span>
                         <div className="w-16 h-1.5 bg-gray-200 rounded-full overflow-hidden">
                           <div
